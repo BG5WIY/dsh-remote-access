@@ -104,6 +104,47 @@ chmod 600 ~/.dsh/remote-access/tls/privkey.pem
 
 可用 `openssl s_client -connect 127.0.0.1:8443 -servername hugengron.cn` 检查实际提供的证书。
 
+## 放在 nginx 后面
+
+插件默认适配本机 nginx 反代：TCP 来源是回环地址（`127.0.0.1` / `::1`）时，会用 nginx 写入的 `X-Real-IP` 或 `X-Forwarded-For` 作为客户端地址。会话列表和密钥尝试限流都按真实 IP 计算。
+
+nginx 需要保留 Host、转发真实 IP，并放行 WebSocket。下面是与本机 `nginx-unified` 一致的片段：
+
+```nginx
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    listen      0.0.0.0:8443 ssl;
+    http2       on;
+    server_name dsh.hugengron.cn;
+
+    ssl_certificate     /path/to/wildcard.hugengron.cn.pem;
+    ssl_certificate_key /path/to/wildcard.hugengron.cn.key;
+
+    client_max_body_size 512m;
+
+    location / {
+        proxy_pass         https://[::1]:8443;
+        proxy_ssl_verify   off;
+        proxy_http_version 1.1;
+        proxy_set_header   Host dsh.hugengron.cn;
+        proxy_set_header   X-Real-IP $remote_addr;
+        proxy_set_header   X-Forwarded-For $remote_addr;
+        proxy_set_header   X-Forwarded-Proto https;
+        proxy_set_header   Upgrade $http_upgrade;
+        proxy_set_header   Connection $connection_upgrade;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_buffering    off;
+    }
+}
+```
+
+插件配置保持 `listenHost: '::1'`、`listenPort: 8443`、`publicHost: dsh.hugengron.cn` 即可。nginx 到插件仍是 HTTPS（re-encrypt），`proxy_ssl_verify off` 因为插件用的是通配符证书。
+
 ## 配置
 
 在 profile 的 `cordis.patch.yml` 里给 `remote-web-access` 条目加 `config`：
